@@ -1,4 +1,4 @@
-name: Build APK desde Web (Google AI Studio)
+name: Build Android APK
 
 on:
   push:
@@ -13,37 +13,22 @@ jobs:
       - name: Descargar código
         uses: actions/checkout@v4
 
-      - name: Configurar Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
       - name: Configurar Java JDK 17
         uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Instalar dependencias y compilar Web
-        run: |
-          npm install
-          npm run build
-
-      - name: Instalar y configurar Capacitor Android
-        run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android
-          npx cap init Sonora com.whoami.sonora --web-dir=dist
-          npx cap add android
-          npx cap sync android
+      - name: Configurar Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
 
       - name: Compilar APK Debug
-        working-directory: ./android
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug
+        run: gradle assembleDebug
 
       - name: Subir APK generado
         uses: actions/upload-artifact@v4
         with:
           name: Sonora-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
