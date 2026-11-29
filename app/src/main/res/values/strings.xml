@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sonora</string>
+    <string name="nav_home">Explorar</string>
+    <string name="nav_playlists">Listas</string>
+    <string name="nav_offline">Offline</string>
+    <string name="offline_mode_active">Modo Offline Activo</string>
+    <string name="offline_mode_inactive">Modo Estudio</string>
+    <string name="offline_ready">Offline</string>
+    <string name="download_offline">Guardar offline</string>
+    <string name="remove_offline">Quitar descarga</string>
+    <string name="import_audio">Importar audio</string>
+    <string name="create_playlist">Nueva lista</string>
+    <string name="edit_playlist">Editar lista</string>
+    <string name="delete_playlist">Eliminar lista</string>
+    <string name="play_all">Reproducir</string>
+    <string name="shuffle_play">Aleatorio</string>
+    <string name="organize_tracks">Organizar orden</string>
+    <string name="done_organizing">Listo</string>
+    <string name="add_tracks">Añadir canciones</string>
+    <string name="queue_title">Cola de reproducción</string>
+    <string name="empty_playlists_title">Crea tu primera lista</string>
+    <string name="empty_playlists_subtitle">Organiza tus canciones favoritas y márcalas para escuchar sin conexión.</string>
+    <string name="empty_tracks_title">No hay canciones aquí</string>
+    <string name="empty_tracks_subtitle">Importa archivos de audio o cambia los filtros para ver tu música.</string>
+    <string name="cd_play">Reproducir</string>
+    <string name="cd_pause">Pausar</string>
+    <string name="cd_next">Siguiente canción</string>
+    <string name="cd_previous">Canción anterior</string>
+    <string name="cd_shuffle">Modo aleatorio</string>
+    <string name="cd_repeat">Modo repetir</string>
+    <string name="cd_favorite">Marcar como favorita</string>
+    <string name="cd_more_options">Más opciones</string>
+    <string name="cd_back">Volver</string>
+    <string name="cd_album_art">Carátula</string>
+    <string name="cd_move_up">Subir canción</string>
+    <string name="cd_move_down">Bajar canción</string>
+    <string name="cd_remove_from_playlist">Quitar de la lista</string>
+</resources>
