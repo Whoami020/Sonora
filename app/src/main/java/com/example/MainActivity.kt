@@ -68,24 +68,26 @@ import androidx.navigation.toRoute
 import com.example.data.local.TrackEntity
 import com.example.ui.components.AddToPlaylistSheet
 import com.example.ui.components.MiniPlayerBar
-import com.example.ui.components.NowPlayingSheet
 import com.example.ui.components.PlayQueueSheet
 import com.example.ui.components.PlaylistEditorSheet
 import com.example.ui.navigation.AlbumDetailRoute
 import com.example.ui.navigation.ArtistDetailRoute
 import com.example.ui.navigation.HomeRoute
 import com.example.ui.navigation.OfflineRoute
+import com.example.ui.navigation.PlayerRoute
 import com.example.ui.navigation.PlaylistDetailRoute
 import com.example.ui.navigation.PlaylistsRoute
 import com.example.ui.screens.AlbumDetailScreen
 import com.example.ui.screens.ArtistDetailScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.OfflineScreen
+import com.example.ui.screens.PlayerScreen
 import com.example.ui.screens.PlaylistDetailScreen
 import com.example.ui.screens.PlaylistsScreen
 import com.example.ui.theme.SonoraTheme
 import com.example.ui.viewmodel.AlbumDetailUiState
 import com.example.ui.viewmodel.ArtistDetailUiState
+import com.example.ui.viewmodel.MusicLibraryViewModel
 import com.example.ui.viewmodel.PlaylistDetailUiState
 import com.example.ui.viewmodel.SonoraViewModel
 
@@ -93,6 +95,11 @@ class MainActivity : ComponentActivity() {
     private val viewModel: SonoraViewModel by viewModels {
         val app = application as SonoraApplication
         SonoraViewModel.Factory(app.musicRepository, app.playbackController)
+    }
+
+    private val libraryViewModel: MusicLibraryViewModel by viewModels {
+        val app = application as SonoraApplication
+        MusicLibraryViewModel.Factory(app.musicRepository)
     }
 
     override fun onStart() {
@@ -111,7 +118,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             SonoraTheme(darkTheme = uiState.preferences.darkThemeEnabled) {
-                SonoraAppShell(viewModel = viewModel)
+                SonoraAppShell(
+                    viewModel = viewModel,
+                    libraryViewModel = libraryViewModel
+                )
             }
         }
     }
@@ -148,13 +158,19 @@ private enum class TopLevelTab(
 }
 
 @Composable
-private fun SonoraAppShell(viewModel: SonoraViewModel) {
+private fun SonoraAppShell(
+    viewModel: SonoraViewModel,
+    libraryViewModel: MusicLibraryViewModel
+) {
     val context = LocalContext.current
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val libraryTracks by libraryViewModel.tracks.collectAsStateWithLifecycle()
+    val libraryArtists by libraryViewModel.artists.collectAsStateWithLifecycle()
+    val libraryAlbums by libraryViewModel.albums.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
 
@@ -185,11 +201,41 @@ private fun SonoraAppShell(viewModel: SonoraViewModel) {
         }
     }
 
-    var showNowPlaying by remember { mutableStateOf(false) }
+    val audioScanPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_AUDIO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+
+    val audioScanPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { granted ->
+            if (granted) {
+                viewModel.scanDeviceAudio()
+            } else {
+                viewModel.showMessage("Activa el permiso de audio para escanear las pistas del teléfono.")
+            }
+        }
+    )
+
+    fun requestDeviceAudioScan() {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            audioScanPermission
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            viewModel.scanDeviceAudio()
+        } else {
+            audioScanPermissionLauncher.launch(audioScanPermission)
+        }
+    }
+
     var showQueueSheet by remember { mutableStateOf(false) }
     var showCreatePlaylistSheet by remember { mutableStateOf(false) }
     var pendingTrackForNewPlaylist by remember { mutableStateOf<TrackEntity?>(null) }
     var trackForPlaylistPicker by remember { mutableStateOf<TrackEntity?>(null) }
+
+    val isOnPlayerScreen = currentDestination?.hasRoute<PlayerRoute>() == true
 
     val navigateToTab: (TopLevelTab) -> Unit = { tab ->
         navController.navigate(tab.route) {
@@ -208,7 +254,7 @@ private fun SonoraAppShell(viewModel: SonoraViewModel) {
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             contentWindowInsets = WindowInsets.statusBars,
             bottomBar = {
-                if (!useRail) {
+                if (!useRail && !isOnPlayerScreen) {
                     Column(
                         modifier = Modifier.navigationBarsPadding()
                     ) {
@@ -219,7 +265,11 @@ private fun SonoraAppShell(viewModel: SonoraViewModel) {
                         ) {
                             MiniPlayerBar(
                                 playbackState = playbackState,
-                                onExpand = { showNowPlaying = true },
+                                onExpand = {
+                                    navController.navigate(PlayerRoute) {
+                                        launchSingleTop = true
+                                    }
+                                },
                                 onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
                                 onSkipNext = { viewModel.playbackController.skipToNext() }
                             )
@@ -259,9 +309,9 @@ private fun SonoraAppShell(viewModel: SonoraViewModel) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = innerPadding.calculateTopPadding())
+                    .padding(top = if (isOnPlayerScreen) 0.dp else innerPadding.calculateTopPadding())
             ) {
-                if (useRail) {
+                if (useRail && !isOnPlayerScreen) {
                     NavigationRail(
                         modifier = Modifier
                             .fillMaxHeight()
@@ -297,7 +347,9 @@ private fun SonoraAppShell(viewModel: SonoraViewModel) {
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    val contentBottomPadding = if (useRail) {
+                    val contentBottomPadding = if (isOnPlayerScreen) {
+                        PaddingValues(0.dp)
+                    } else if (useRail) {
                         PaddingValues(bottom = if (playbackState.currentTrack != null) 88.dp else 16.dp)
                     } else {
                         PaddingValues(bottom = innerPadding.calculateBottomPadding())
@@ -311,11 +363,15 @@ private fun SonoraAppShell(viewModel: SonoraViewModel) {
                         composable<HomeRoute> {
                             HomeScreen(
                                 uiState = uiState,
+                                tracks = libraryTracks,
+                                albums = libraryAlbums,
+                                artists = libraryArtists,
                                 playbackState = playbackState,
                                 downloadProgress = downloadProgress,
                                 bottomPadding = contentBottomPadding,
                                 onToggleOfflineMode = { viewModel.setOfflineMode(it) },
                                 onToggleDarkTheme = { viewModel.setDarkTheme(it) },
+                                onScanDeviceAudio = { requestDeviceAudioScan() },
                                 onPlayTrack = { track, queue ->
                                     maybeRequestMediaNotificationPermission()
                                     viewModel.playTrack(track, queue)
@@ -344,7 +400,7 @@ private fun SonoraAppShell(viewModel: SonoraViewModel) {
                         composable<AlbumDetailRoute> { entry ->
                             val route = entry.toRoute<AlbumDetailRoute>()
                             val detailFlow = remember(route.albumId) {
-                                viewModel.observeAlbumDetail(route.albumId)
+                                libraryViewModel.observeAlbumDetail(route.albumId)
                             }
                             val detailState by detailFlow.collectAsStateWithLifecycle(
                                 initialValue = AlbumDetailUiState()
@@ -388,7 +444,7 @@ private fun SonoraAppShell(viewModel: SonoraViewModel) {
                         composable<ArtistDetailRoute> { entry ->
                             val route = entry.toRoute<ArtistDetailRoute>()
                             val detailFlow = remember(route.artistId) {
-                                viewModel.observeArtistDetail(route.artistId)
+                                libraryViewModel.observeArtistDetail(route.artistId)
                             }
                             val detailState by detailFlow.collectAsStateWithLifecycle(
                                 initialValue = ArtistDetailUiState()
@@ -499,6 +555,7 @@ private fun SonoraAppShell(viewModel: SonoraViewModel) {
                                 bottomPadding = contentBottomPadding,
                                 onToggleOfflineMode = { viewModel.setOfflineMode(it) },
                                 onDownloadAllCatalog = { viewModel.downloadAllCatalogOffline() },
+                                onScanDeviceAudio = { requestDeviceAudioScan() },
                                 onImportAudioUris = { uris -> viewModel.importAudioUris(uris) },
                                 onPlayTrack = { track, queue ->
                                     maybeRequestMediaNotificationPermission()
@@ -514,9 +571,33 @@ private fun SonoraAppShell(viewModel: SonoraViewModel) {
                                 }
                             )
                         }
+                        composable<PlayerRoute> {
+                            PlayerScreen(
+                                playbackState = playbackState,
+                                downloadProgress = downloadProgress,
+                                onBack = { navController.popBackStack() },
+                                onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
+                                onSeekTo = { viewModel.playbackController.seekTo(it) },
+                                onSkipNext = { viewModel.playbackController.skipToNext() },
+                                onSkipPrevious = { viewModel.playbackController.skipToPrevious() },
+                                onToggleShuffle = { viewModel.toggleShuffle() },
+                                onCycleRepeat = { viewModel.cycleRepeatMode() },
+                                onToggleFavorite = { viewModel.toggleFavorite(it) },
+                                onDownloadOffline = { viewModel.downloadTrackOffline(it) },
+                                onAddToPlaylist = { trackForPlaylistPicker = it },
+                                onOpenQueue = { showQueueSheet = true },
+                                onPlayDefaultOffline = {
+                                    val offlineTracks = uiState.tracks.filter { it.isOfflineReady }
+                                    offlineTracks.firstOrNull()?.let { first ->
+                                        maybeRequestMediaNotificationPermission()
+                                        viewModel.playTrack(first, offlineTracks)
+                                    }
+                                }
+                            )
+                        }
                     }
 
-                    if (useRail && playbackState.currentTrack != null) {
+                    if (useRail && !isOnPlayerScreen && playbackState.currentTrack != null) {
                         Box(
                             modifier = Modifier
                                 .align(androidx.compose.ui.Alignment.BottomCenter)
@@ -524,7 +605,11 @@ private fun SonoraAppShell(viewModel: SonoraViewModel) {
                         ) {
                             MiniPlayerBar(
                                 playbackState = playbackState,
-                                onExpand = { showNowPlaying = true },
+                                onExpand = {
+                                    navController.navigate(PlayerRoute) {
+                                        launchSingleTop = true
+                                    }
+                                },
                                 onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
                                 onSkipNext = { viewModel.playbackController.skipToNext() }
                             )
@@ -533,24 +618,6 @@ private fun SonoraAppShell(viewModel: SonoraViewModel) {
                 }
             }
         }
-    }
-
-    if (showNowPlaying && playbackState.currentTrack != null) {
-        NowPlayingSheet(
-            playbackState = playbackState,
-            downloadProgress = downloadProgress,
-            onDismiss = { showNowPlaying = false },
-            onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
-            onSeekTo = { viewModel.playbackController.seekTo(it) },
-            onSkipNext = { viewModel.playbackController.skipToNext() },
-            onSkipPrevious = { viewModel.playbackController.skipToPrevious() },
-            onToggleShuffle = { viewModel.toggleShuffle() },
-            onCycleRepeat = { viewModel.cycleRepeatMode() },
-            onToggleFavorite = { viewModel.toggleFavorite(it) },
-            onDownloadOffline = { viewModel.downloadTrackOffline(it) },
-            onAddToPlaylist = { trackForPlaylistPicker = it },
-            onOpenQueue = { showQueueSheet = true }
-        )
     }
 
     if (showQueueSheet) {

@@ -9,7 +9,9 @@
     <string name="offline_ready">Offline</string>
     <string name="download_offline">Guardar offline</string>
     <string name="remove_offline">Quitar descarga</string>
-    <string name="import_audio">Importar audio</string>
+    <string name="import_audio">Importar archivo</string>
+    <string name="scan_phone_audio">Escanear teléfono</string>
+    <string name="scanning_phone_audio">Escaneando…</string>
     <string name="create_playlist">Nueva lista</string>
     <string name="edit_playlist">Editar lista</string>
     <string name="delete_playlist">Eliminar lista</string>

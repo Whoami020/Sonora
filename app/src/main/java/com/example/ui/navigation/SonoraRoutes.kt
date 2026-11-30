@@ -19,3 +19,6 @@ data class ArtistDetailRoute(val artistId: Long)
 
 @Serializable
 data object OfflineRoute
+
+@Serializable
+data object PlayerRoute

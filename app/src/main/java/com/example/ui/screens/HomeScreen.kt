@@ -34,6 +34,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -89,11 +91,15 @@ private enum class HomeTrackFilter(val label: String) {
 @Composable
 fun HomeScreen(
     uiState: SonoraUiState,
+    tracks: List<TrackEntity>,
+    albums: List<AlbumSummary>,
+    artists: List<ArtistSummary>,
     playbackState: PlaybackUiState,
     downloadProgress: Map<Long, Float>,
     bottomPadding: PaddingValues,
     onToggleOfflineMode: (Boolean) -> Unit,
     onToggleDarkTheme: (Boolean) -> Unit,
+    onScanDeviceAudio: () -> Unit,
     onPlayTrack: (TrackEntity, List<TrackEntity>) -> Unit,
     onToggleFavorite: (Long) -> Unit,
     onDownloadOffline: (Long) -> Unit,
@@ -110,8 +116,8 @@ fun HomeScreen(
     var selectedTab by remember { mutableStateOf(LibraryTab.TRACKS) }
     var selectedFilter by remember { mutableStateOf(HomeTrackFilter.ALL) }
 
-    val filteredTracks = remember(uiState.tracks, searchQuery, selectedFilter) {
-        uiState.tracks.filter { track ->
+    val filteredTracks = remember(tracks, searchQuery, selectedFilter) {
+        tracks.filter { track ->
             val matchesFilter = when (selectedFilter) {
                 HomeTrackFilter.ALL -> true
                 HomeTrackFilter.OFFLINE -> track.isOfflineReady
@@ -126,20 +132,20 @@ fun HomeScreen(
         }
     }
 
-    val filteredAlbums = remember(uiState.albums, searchQuery) {
+    val filteredAlbums = remember(albums, searchQuery) {
         val q = searchQuery.trim()
-        if (q.isEmpty()) uiState.albums
-        else uiState.albums.filter {
+        if (q.isEmpty()) albums
+        else albums.filter {
             it.album.title.contains(q, ignoreCase = true) ||
                 it.artistName.contains(q, ignoreCase = true) ||
                 it.album.genre.contains(q, ignoreCase = true)
         }
     }
 
-    val filteredArtists = remember(uiState.artists, searchQuery) {
+    val filteredArtists = remember(artists, searchQuery) {
         val q = searchQuery.trim()
-        if (q.isEmpty()) uiState.artists
-        else uiState.artists.filter {
+        if (q.isEmpty()) artists
+        else artists.filter {
             it.artist.name.contains(q, ignoreCase = true) ||
                 it.artist.genre.contains(q, ignoreCase = true)
         }
@@ -294,27 +300,56 @@ fun HomeScreen(
                     }
 
                     val offlineList = uiState.tracks.filter { it.isOfflineReady }
-                    Button(
-                        onClick = {
-                            offlineList.firstOrNull()?.let { first ->
-                                onPlayTrack(first, offlineList)
-                            }
-                        },
-                        enabled = offlineList.isNotEmpty(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag("hero_play_offline_button")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Escuchar Offline")
+                        Button(
+                            onClick = {
+                                offlineList.firstOrNull()?.let { first ->
+                                    onPlayTrack(first, offlineList)
+                                }
+                            },
+                            enabled = offlineList.isNotEmpty(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("hero_play_offline_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Escuchar Offline", maxLines = 1)
+                        }
+
+                        FilledTonalButton(
+                            onClick = onScanDeviceAudio,
+                            enabled = !uiState.isScanningDevice,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("home_scan_audio_button")
+                        ) {
+                            if (uiState.isScanningDevice) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(15.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Escaneando…", maxLines = 1)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Escanear (+2:40)", maxLines = 1)
+                            }
+                        }
                     }
                 }
             }
@@ -407,7 +442,7 @@ fun HomeScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "${uiState.tracks.size} • ${uiState.albums.size} álb. • ${uiState.artists.size} art.",
+                        text = "${tracks.size} • ${albums.size} álb. • ${artists.size} art.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

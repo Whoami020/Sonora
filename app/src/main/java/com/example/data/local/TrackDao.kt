@@ -88,4 +88,7 @@ interface TrackDao {
 
     @Query("SELECT COUNT(*) FROM tracks")
     suspend fun getTrackCount(): Int
+
+    @Query("SELECT sourceUri FROM tracks WHERE sourceUri IS NOT NULL")
+    suspend fun getExistingSourceUris(): List<String>
 }

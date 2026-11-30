@@ -1,8 +1,10 @@
 package com.example.data.repository
 
+import android.content.ContentUris
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import com.example.data.local.AlbumDao
 import com.example.data.local.AlbumSummary
@@ -29,6 +31,23 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+data class DeviceScanResult(
+    val addedCount: Int,
+    val skippedExistingCount: Int,
+    val totalMatchedCount: Int
+)
+
+data class ScannedAudioItem(
+    val contentUri: Uri,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationMs: Long,
+    val sizeBytes: Long,
+    val trackNumber: Int = 1,
+    val releaseYear: Int = 2025
+)
+
 class MusicRepository(
     private val context: Context,
     private val trackDao: TrackDao,
@@ -37,6 +56,10 @@ class MusicRepository(
     private val playlistDao: PlaylistDao,
     private val preferences: UserPreferencesRepository
 ) {
+    companion object {
+        const val MIN_SCAN_DURATION_MS = 160_000L // 2 minutos 40 segundos
+    }
+
     private val seedMutex = Mutex()
     private val offlineDir = File(context.filesDir, "offline_tracks").apply { mkdirs() }
     private val coversDir = File(context.filesDir, "imported_covers").apply { mkdirs() }
@@ -337,7 +360,7 @@ class MusicRepository(
         track.localOfflinePath?.let { path ->
             File(path).takeIf { it.exists() }?.delete()
         }
-        if (track.isImported && track.sourceUri == null) {
+        if (track.isImported) {
             trackDao.deleteTrackById(trackId)
         } else {
             val fallbackSize = track.rawResName?.let { name ->
@@ -481,6 +504,182 @@ class MusicRepository(
         importedCount
     }
 
+    suspend fun scanDeviceAudio(
+        minDurationMs: Long = MIN_SCAN_DURATION_MS
+    ): DeviceScanResult = withContext(Dispatchers.IO) {
+        val candidates = mutableListOf<ScannedAudioItem>()
+        val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.TRACK,
+            MediaStore.Audio.Media.YEAR,
+            MediaStore.Audio.Media.DISPLAY_NAME
+        )
+        val selection = "${MediaStore.Audio.Media.DURATION} > ?"
+        val selectionArgs = arrayOf(minDurationMs.toString())
+        val sortOrder = "${MediaStore.Audio.Media.TITLE} ASC"
+
+        context.contentResolver.query(
+            collection,
+            projection,
+            selection,
+            selectionArgs,
+            sortOrder
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+            val titleCol = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE)
+            val artistCol = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST)
+            val albumCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM)
+            val durationCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
+            val sizeCol = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE)
+            val trackCol = cursor.getColumnIndex(MediaStore.Audio.Media.TRACK)
+            val yearCol = cursor.getColumnIndex(MediaStore.Audio.Media.YEAR)
+            val displayNameCol = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(idCol)
+                val durationMs = if (durationCol >= 0) cursor.getLong(durationCol) else 0L
+                if (durationMs <= minDurationMs) continue
+
+                val displayName = if (displayNameCol >= 0) cursor.getString(displayNameCol) else null
+                val rawTitle = if (titleCol >= 0) cursor.getString(titleCol) else null
+                val cleanDisplayName = displayName?.substringBeforeLast('.')?.trim()
+                val title = rawTitle
+                    ?.takeIf { it.isNotBlank() && !it.equals("<unknown>", ignoreCase = true) }
+                    ?: cleanDisplayName?.takeIf { it.isNotBlank() }
+                    ?: "Audio del teléfono"
+
+                val rawArtist = if (artistCol >= 0) cursor.getString(artistCol) else null
+                val artist = rawArtist
+                    ?.takeIf { it.isNotBlank() && !it.equals("<unknown>", ignoreCase = true) }
+                    ?: "Artista desconocido"
+
+                val rawAlbum = if (albumCol >= 0) cursor.getString(albumCol) else null
+                val album = rawAlbum
+                    ?.takeIf { it.isNotBlank() && !it.equals("<unknown>", ignoreCase = true) }
+                    ?: "Audios del teléfono"
+
+                val sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
+                val rawTrackNum = if (trackCol >= 0) cursor.getInt(trackCol) else 1
+                val trackNumber = (rawTrackNum % 1000).takeIf { it > 0 } ?: 1
+                val releaseYear = if (yearCol >= 0) cursor.getInt(yearCol).takeIf { it > 1900 } ?: 2025 else 2025
+                val contentUri = ContentUris.withAppendedId(collection, id)
+
+                candidates.add(
+                    ScannedAudioItem(
+                        contentUri = contentUri,
+                        title = title.trim(),
+                        artist = artist.trim(),
+                        album = album.trim(),
+                        durationMs = durationMs,
+                        sizeBytes = sizeBytes,
+                        trackNumber = trackNumber,
+                        releaseYear = releaseYear
+                    )
+                )
+            }
+        }
+
+        importScannedAudioCandidates(candidates, minDurationMs)
+    }
+
+    suspend fun importScannedAudioCandidates(
+        candidates: List<ScannedAudioItem>,
+        minDurationMs: Long = MIN_SCAN_DURATION_MS
+    ): DeviceScanResult = withContext(Dispatchers.IO) {
+        val eligible = candidates.filter { it.durationMs > minDurationMs }
+        if (eligible.isEmpty()) {
+            return@withContext DeviceScanResult(
+                addedCount = 0,
+                skippedExistingCount = 0,
+                totalMatchedCount = 0
+            )
+        }
+
+        val existingUris = trackDao.getExistingSourceUris().toHashSet()
+        var addedCount = 0
+        var skippedExistingCount = 0
+        val now = System.currentTimeMillis()
+
+        eligible.forEachIndexed { index, item ->
+            val uriString = item.contentUri.toString()
+            if (existingUris.contains(uriString)) {
+                skippedExistingCount++
+                return@forEachIndexed
+            }
+
+            var genre = "Local"
+            var coverKey = "studio"
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, item.contentUri)
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)
+                    ?.takeIf { it.isNotBlank() }?.let { genre = it }
+                val embeddedArt = retriever.embeddedPicture
+                if (embeddedArt != null && embeddedArt.isNotEmpty()) {
+                    val coverFile = File(coversDir, "scan_cover_${now}_${index}.jpg")
+                    coverFile.writeBytes(embeddedArt)
+                    coverKey = "file://${coverFile.absolutePath}"
+                }
+            } catch (_: Exception) {
+                // Keep defaults when device metadata retriever cannot open URI (e.g. unit tests)
+            } finally {
+                try {
+                    retriever.release()
+                } catch (_: Exception) {
+                }
+            }
+
+            val artistId = artistDao.getOrCreateArtist(
+                name = item.artist,
+                genre = genre,
+                coverKey = coverKey
+            )
+            val albumId = albumDao.getOrCreateAlbum(
+                title = item.album,
+                artistId = artistId,
+                releaseYear = item.releaseYear,
+                genre = genre,
+                coverKey = coverKey
+            )
+
+            trackDao.insertTrack(
+                TrackEntity(
+                    title = item.title,
+                    artist = item.artist,
+                    album = item.album,
+                    genre = genre,
+                    durationMs = item.durationMs,
+                    coverKey = coverKey,
+                    artistId = artistId,
+                    albumId = albumId,
+                    trackNumber = item.trackNumber,
+                    rawResName = null,
+                    sourceUri = uriString,
+                    localOfflinePath = null,
+                    fileSizeBytes = item.sizeBytes,
+                    isOfflineReady = true,
+                    isImported = true,
+                    isFavorite = false,
+                    addedAt = now + index
+                )
+            )
+            existingUris.add(uriString)
+            addedCount++
+        }
+
+        DeviceScanResult(
+            addedCount = addedCount,
+            skippedExistingCount = skippedExistingCount,
+            totalMatchedCount = eligible.size
+        )
+    }
+
     suspend fun toggleFavorite(trackId: Long) {
         trackDao.toggleFavorite(trackId)
     }
@@ -556,6 +755,9 @@ class MusicRepository(
         val localFile = track.localOfflinePath?.let { File(it) }
         if (localFile != null && localFile.exists()) {
             return Uri.fromFile(localFile)
+        }
+        if (track.isOfflineReady && track.sourceUri != null) {
+            return Uri.parse(track.sourceUri)
         }
         if (offlineModeEnabled) {
             return null

@@ -16,6 +16,7 @@ import com.example.player.PlaybackController
 import com.example.player.PlaybackUiState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -34,7 +35,8 @@ data class SonoraUiState(
     val playlists: List<PlaylistSummary> = emptyList(),
     val preferences: UserPreferences = UserPreferences(),
     val totalOfflineBytes: Long = 0L,
-    val offlineTrackCount: Int = 0
+    val offlineTrackCount: Int = 0,
+    val isScanningDevice: Boolean = false
 )
 
 data class PlaylistDetailUiState(
@@ -61,10 +63,12 @@ class SonoraViewModel(
     private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
 
+    private val _isScanningDevice = MutableStateFlow(false)
+
     val playbackState: StateFlow<PlaybackUiState> = playbackController.state
     val downloadProgress: StateFlow<Map<Long, Float>> = repository.downloadProgress
 
-    val uiState: StateFlow<SonoraUiState> = combine(
+    private val libraryStateFlow = combine(
         repository.allTracks.onEach { playbackController.refreshTrackMetadata(it) },
         repository.albums,
         repository.artists,
@@ -82,6 +86,13 @@ class SonoraViewModel(
             totalOfflineBytes = offlineTracks.sumOf { it.fileSizeBytes },
             offlineTrackCount = offlineTracks.size
         )
+    }
+
+    val uiState: StateFlow<SonoraUiState> = combine(
+        libraryStateFlow,
+        _isScanningDevice
+    ) { state, isScanning ->
+        state.copy(isScanningDevice = isScanning)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -283,6 +294,37 @@ class SonoraViewModel(
                 }
             )
         }
+    }
+
+    fun scanDeviceAudio() {
+        if (_isScanningDevice.value) return
+        viewModelScope.launch {
+            _isScanningDevice.value = true
+            try {
+                val result = repository.scanDeviceAudio(MusicRepository.MIN_SCAN_DURATION_MS)
+                val message = when {
+                    result.addedCount > 0 && result.skippedExistingCount > 0 ->
+                        "Se agregaron ${result.addedCount} audio(s) mayores a 2:40 min (${result.skippedExistingCount} ya existentes)"
+                    result.addedCount > 0 ->
+                        "Se agregaron ${result.addedCount} audio(s) mayores a 2:40 min a tu biblioteca"
+                    result.skippedExistingCount > 0 ->
+                        "Todos los audios mayores a 2:40 min (${result.skippedExistingCount}) ya están en tu biblioteca"
+                    else ->
+                        "No se encontraron audios mayores a 2:40 minutos en el teléfono"
+                }
+                _snackbarMessages.tryEmit(message)
+            } catch (_: SecurityException) {
+                _snackbarMessages.tryEmit("Activa el permiso de audio para escanear las pistas del teléfono.")
+            } catch (_: Exception) {
+                _snackbarMessages.tryEmit("No se pudo completar el escaneo de audios del teléfono.")
+            } finally {
+                _isScanningDevice.value = false
+            }
+        }
+    }
+
+    fun showMessage(message: String) {
+        _snackbarMessages.tryEmit(message)
     }
 
     fun createPlaylist(name: String, description: String, coverKey: String, onCreated: (Long) -> Unit = {}) {
