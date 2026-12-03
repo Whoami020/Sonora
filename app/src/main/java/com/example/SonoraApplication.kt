@@ -11,7 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class SonoraApplication : Application() {
-    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val database: AppDatabase by lazy { AppDatabase.getInstance(this) }
     val preferencesRepository: UserPreferencesRepository by lazy { UserPreferencesRepository(this) }
@@ -25,7 +25,13 @@ class SonoraApplication : Application() {
             preferences = preferencesRepository
         )
     }
-    val playbackController: PlaybackController by lazy { PlaybackController(this) }
+    val playbackController: PlaybackController by lazy {
+        PlaybackController(
+            context = this,
+            preferencesRepository = preferencesRepository,
+            persistenceScope = applicationScope
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()

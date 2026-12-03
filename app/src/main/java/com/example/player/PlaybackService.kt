@@ -5,14 +5,29 @@ import android.content.Intent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.MainActivity
+import com.example.SonoraApplication
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
+
+    private val persistenceListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (!isPlaying) {
+                persistPlayerState()
+            }
+        }
+    }
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -26,6 +41,9 @@ class PlaybackService : MediaSessionService() {
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
+            .apply {
+                addListener(persistenceListener)
+            }
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -47,6 +65,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        persistPlayerState()
         val player = mediaSession?.player
         if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
             stopSelf()
@@ -54,11 +73,24 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        persistPlayerState()
         mediaSession?.run {
+            player.removeListener(persistenceListener)
             player.release()
             release()
             mediaSession = null
         }
         super.onDestroy()
+    }
+
+    private fun persistPlayerState() {
+        val player = mediaSession?.player ?: return
+        val currentTrackId = player.currentMediaItem?.mediaId?.toLongOrNull() ?: return
+        val positionMs = player.currentPosition.coerceAtLeast(0L)
+
+        val app = application as? SonoraApplication ?: return
+        app.applicationScope.launch(NonCancellable) {
+            app.preferencesRepository.savePlaybackPosition(currentTrackId, positionMs)
+        }
     }
 }

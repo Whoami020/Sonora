@@ -99,6 +99,20 @@ class SonoraViewModel(
         initialValue = SonoraUiState()
     )
 
+    init {
+        viewModelScope.launch {
+            val (tracks, prefs) = combine(
+                repository.allTracks,
+                repository.userPreferences
+            ) { tracks, prefs -> tracks to prefs }
+                .first { (tracks, _) -> tracks.isNotEmpty() }
+
+            if (prefs.lastPlayedTrackId > 0L) {
+                playbackController.restoreSavedPlaybackIfNeeded(tracks, prefs, repository)
+            }
+        }
+    }
+
     fun observePlaylistDetail(playlistId: Long): Flow<PlaylistDetailUiState> {
         return combine(
             repository.observePlaylist(playlistId),
